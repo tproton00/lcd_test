@@ -52,6 +52,7 @@ volatile uint8_t rx_tail = 0;
 uint8_t char_count = 0;
 
 uint8_t bit = 0;
+// uint8_t count = 0;
 
 /* USER CODE END PV */
 
@@ -186,6 +187,8 @@ int main(void)
 //  uint8_t all_low = 0x00;
 //  uint8_t all_high = 0x80;
   bit = 3;
+  uint8_t direction = 0;
+  uint8_t count = 0;
 
   LCD_Init();
 //  HAL_UART_Receive_IT(&hlpuart1, &rx_byte, 1);
@@ -268,15 +271,41 @@ int main(void)
 		    }
 		    else if (znak >= 32 && znak <= 126) // Tylko czytelne znaki ASCII!
 		    {
-		        if (char_count == 16)
-		        {
-		            LCD_Send_Cmd(0xC0);
-		        }
+//		        if (char_count == 16) LCD_Send_Cmd(0xC0);
 		        LCD_Send_Data(znak);
 		        char_count++;
 		    }
+		    count = 0;
+		    direction = 0;
 	  }
 
+	  if (char_count > 16)
+	  {
+		  if (count == char_count-16+1)
+		  {
+//			  LCD_Send_Cmd(0x02);
+			  direction = 1;
+			  HAL_Delay(1000);
+			  count--;
+		  } else if (count == 0)
+		  {
+			  direction = 0;
+			  HAL_Delay(1000);
+			  count++;
+		  } else
+		  {
+			  if (direction == 0)
+			  {
+				  LCD_Send_Cmd(0x18);
+				  count++;
+			  } else
+			  {
+				  LCD_Send_Cmd(0x1C);
+			  	  count--;
+			  }
+			  HAL_Delay(300);
+		  }
+	  }
 
   }
 
