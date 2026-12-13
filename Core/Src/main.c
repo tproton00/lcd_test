@@ -44,6 +44,8 @@ I2C_HandleTypeDef hi2c1;
 
 UART_HandleTypeDef hlpuart1;
 
+TIM_HandleTypeDef htim2;
+
 /* USER CODE BEGIN PV */
 
 uint8_t rx_buffer[64];
@@ -52,6 +54,14 @@ volatile uint8_t rx_tail = 0;
 uint8_t char_count = 0;
 
 uint8_t bit = 0;
+
+uint8_t direction = 0;
+uint8_t count = 0;
+uint8_t czekam_na_jasnosc = 0;
+uint8_t nowa_jasnosc = 0;
+uint32_t ostatni_znak_czas = 0;
+uint8_t escape = 0;
+
 // uint8_t count = 0;
 
 /* USER CODE END PV */
@@ -61,6 +71,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_LPUART1_UART_Init(void);
+static void MX_TIM2_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -182,13 +193,13 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_LPUART1_UART_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
 
 //  uint8_t all_low = 0x00;
 //  uint8_t all_high = 0x80;
   bit = 3;
-  uint8_t direction = 0;
-  uint8_t count = 0;
+
 
   LCD_Init();
 //  HAL_UART_Receive_IT(&hlpuart1, &rx_byte, 1);
@@ -199,6 +210,8 @@ int main(void)
 
   LCD_Send_Cmd(0xC0); // Ustaw kursor na początku 2. linii
   LCD_Send_String("STM32 dziala!");
+
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
 
   /* USER CODE END 2 */
 
@@ -253,31 +266,67 @@ int main(void)
 	  {
 		    uint8_t znak = rx_buffer[rx_tail];
 		    rx_tail = (rx_tail + 1) % 64;
+		    ostatni_znak_czas = HAL_GetTick();
 
-		    if (znak == '#')
+		    if (czekam_na_jasnosc == 1)
 		    {
-		        LCD_Send_Cmd(0x01);
-		        HAL_Delay(5);
-		        LCD_Send_Cmd(0x80);
-		        char_count = 0;
+				if (znak >= '0' && znak <= '9')
+				{
+					nowa_jasnosc = nowa_jasnosc * 10 + (znak - '0');
+				}
+				else // Jeśli przyszedł np. '\n' albo '#', od razu zakończ!
+				{
+					if (nowa_jasnosc > 100) nowa_jasnosc = 100;
+					__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, nowa_jasnosc);
+					czekam_na_jasnosc = 0;
+				}
 		    }
-		    else if (znak == '%')
+		    else
 		    {
-//		        LCD_Send_Cmd(0x01);
-//		        HAL_Delay(5);
-		        LCD_Send_Cmd(0xC0);
-//		        char_count = 0;
-		        char_count = 16;
-		    }
-		    else if (znak >= 32 && znak <= 126) // Tylko czytelne znaki ASCII!
-		    {
-//		        if (char_count == 16) LCD_Send_Cmd(0xC0);
-		        LCD_Send_Data(znak);
-		        char_count++;
+		    	if (znak == 0x01) escape = 1;
+		    	else
+		    	{
+					if (znak == '#'  && escape == 0)
+					{
+						LCD_Send_Cmd(0x01);
+						HAL_Delay(5);
+						LCD_Send_Cmd(0x80);
+						char_count = 0;
+					}
+					else if (znak == '%'  && escape == 0)
+					{
+		//		        LCD_Send_Cmd(0x01);
+		//		        HAL_Delay(5);
+						LCD_Send_Cmd(0xC0);
+		//		        char_count = 0;
+						char_count = 16;
+					}
+					else if (znak == '*' && escape == 0)
+					{
+						czekam_na_jasnosc = 1;
+						nowa_jasnosc = 0;
+					}
+					else if (znak >= 32 && znak <= 126) // Tylko czytelne znaki ASCII!
+					{
+		//		        if (char_count == 16) LCD_Send_Cmd(0xC0);
+						LCD_Send_Data(znak);
+						char_count++;
+					}
+					escape = 0;
+		    	}
 		    }
 		    count = 0;
 		    direction = 0;
 	  }
+
+	  // Poza pętlą while: jeśli minęło > 5 ms bez nowych znaków, zatwierdź jasność!
+	  if (czekam_na_jasnosc == 1 && (HAL_GetTick() - ostatni_znak_czas) > 5)
+	  {
+	      if (nowa_jasnosc > 100) nowa_jasnosc = 100;
+	      __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, nowa_jasnosc);
+	      czekam_na_jasnosc = 0;
+	  }
+
 
 	  if (char_count > 16)
 	  {
@@ -444,6 +493,65 @@ static void MX_LPUART1_UART_Init(void)
   /* USER CODE BEGIN LPUART1_Init 2 */
 
   /* USER CODE END LPUART1_Init 2 */
+
+}
+
+/**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 16-1;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 99;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim2, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
+  HAL_TIM_MspPostInit(&htim2);
 
 }
 
